@@ -4,6 +4,15 @@
  * 満たすべきは「一度開けば機内モードでも起動する」の1点だけ。
  */
 const CACHE = 'mitsukete-pon-v1';
+/**
+ * 消してよいキャッシュは、この名前の物だけ。
+ *
+ * Cache Storage は、同じ公開先（github.io）に置いた全部のゲームで共用になる。
+ * 前は自分の今の物以外を全部消していて、これを初めて開いた時と新しい版に入れかわった時に
+ * TOMCAT FLIGHT などのキャッシュまで消え、そちらが機内モードで起動しなくなっていた。
+ * `CACHE` の頭を変えたら、ここに足す。前の頭も残す（残さないと、オフラインで古い版が出る）。
+ */
+const OWN = /^mitsukete-pon-/;
 const SHELL = [
   './',
   './index.html',
@@ -24,6 +33,8 @@ const SHELL = [
  */
 async function assetUrls() {
   const res = await fetch('./index.html', { cache: 'no-store' });
+  // 503 などのページを読んで、使っている本体 JS を「古い」と消さない
+  if (!res.ok) throw new Error(`index.html ${res.status}`);
   const html = await res.text();
   const out = new Set();
   for (const m of html.matchAll(/(?:src|href)="([^"]+)"/g)) {
@@ -51,7 +62,7 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(
     (async () => {
       const keys = await caches.keys();
-      await Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)));
+      await Promise.all(keys.filter((k) => OWN.test(k) && k !== CACHE).map((k) => caches.delete(k)));
 
       // 古いビルドのハッシュ付きファイルを掃除する。放っておくと溜まり続ける。
       const c = await caches.open(CACHE);
@@ -88,8 +99,11 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(
       fetch(req)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(req, copy));
+          // 404・503 などのページで、保存してある index.html を上書きしない
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put(req, copy));
+          }
           return res;
         })
         .catch(() => caches.match(req, MATCH).then((r) => r || caches.match('./index.html', MATCH))),
